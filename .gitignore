@@ -17,3 +17,4 @@ PortableGit
 *.log
 chatGPTQueryScript*
 openai_key.txt
+tokenization.json

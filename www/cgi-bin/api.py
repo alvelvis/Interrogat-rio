@@ -187,19 +187,71 @@ def renderSentences(script=""):
         }))
 
 def delete_sentence(filename, sent_id):
-    corpus = estrutura_ud.Corpus(recursivo=False, sent_id=sent_id)
-    corpus.load("./interrogar-ud/conllu/" + filename)
+    filepath = "./interrogar-ud/conllu/" + filename
+    corpus = estrutura_ud.Corpus(
+        recursivo=False,
+        any_of_keywords=[re.escape("# sent_id = " + sent_id + "\n")]
+    )
+    corpus.load(filepath)
+
+    if sent_id not in corpus.sentences:
+        raise ValueError(f"sent_id '{sent_id}' not found in {filename}")
+
     del corpus.sentences[sent_id]
-    corpus.save("./interrogar-ud/conllu/" + filename)
+
+    if hasattr(corpus, 'sentences_not_built') and sent_id in corpus.sentences_not_built:
+        del corpus.sentences_not_built[sent_id]
+
+    if hasattr(corpus, 'sentence_order') and corpus.sentence_order and sent_id in corpus.sentence_order:
+        corpus.sentence_order.remove(sent_id)
+
+    tmp_path = filepath + "_delete"
+    corpus.save(tmp_path)
+    os.remove(filepath)
+    os.rename(tmp_path, filepath)
     return True
 
 def modify_sentid(filename, sent_id, new_sentid):
-    corpus = estrutura_ud.Corpus(recursivo=False, sent_id=sent_id)
-    corpus.load("./interrogar-ud/conllu/" + filename)
-    corpus.sentences[sent_id].sent_id = new_sentid
-    corpus.sentences[sent_id].metadados['sent_id'] = new_sentid
-    corpus.sentences[new_sentid] = corpus.sentences.pop(sent_id)
-    corpus.save("./interrogar-ud/conllu/" + filename)
+    filepath = "./interrogar-ud/conllu/" + filename
+
+    if new_sentid != sent_id:
+        with open(filepath, "r", encoding="utf-8") as f:
+            target_header = f"# sent_id = {new_sentid}\n"
+            for line in f:
+                if line == target_header or line.rstrip("\r\n") == f"# sent_id = {new_sentid}":
+                    raise ValueError(f"sent_id '{new_sentid}' already exists in {filename}")
+    else:
+        raise ValueError(f"New sent_id '{new_sentid}' is the same as the current sent_id '{sent_id}' in {filename}")
+
+    corpus = estrutura_ud.Corpus(
+        recursivo=False,
+        any_of_keywords=[re.escape("# sent_id = " + sent_id + "\n")]
+    )
+    corpus.load(filepath)
+
+    if sent_id not in corpus.sentences:
+        raise ValueError(f"sent_id '{sent_id}' not found in {filename}")
+
+    sentence = corpus.sentences.pop(sent_id)
+    sentence.sent_id = new_sentid
+    sentence.metadados['sent_id'] = new_sentid
+    corpus.sentences[new_sentid] = sentence
+
+    if hasattr(corpus, 'sentences_not_built'):
+        if sent_id in corpus.sentences_not_built:
+            corpus.sentences_not_built[new_sentid] = corpus.sentences_not_built.pop(sent_id)
+        else:
+            corpus.sentences_not_built[new_sentid] = sentence
+
+    if hasattr(corpus, 'sentence_order') and corpus.sentence_order:
+        if sent_id in corpus.sentence_order:
+            idx = corpus.sentence_order.index(sent_id)
+            corpus.sentence_order[idx] = new_sentid
+
+    tmp_path = filepath + "_sentid"
+    corpus.save(tmp_path)
+    os.remove(filepath)
+    os.rename(tmp_path, filepath)
     return True
 
 def generate_query_script(query="", save_openai_key=False):
@@ -339,8 +391,11 @@ if os.environ.get('REQUEST_METHOD') == "POST":
         delete_sentence(form['corpus'].value, form['sent_id'].value)
         print(json.JSONEncoder().encode({'success': True}))
     elif 'action' in form and form['action'].value == 'modify_sentid':
-        modify_sentid(form['corpus'].value, form['sent_id'].value, form['new_sentid'].value)
-        print(json.JSONEncoder().encode({'success': True}))
+        try:
+            modify_sentid(form['corpus'].value, form['sent_id'].value, form['new_sentid'].value)
+            print(json.JSONEncoder().encode({'success': True}))
+        except ValueError as e:
+            print(json.JSONEncoder().encode({'success': False, 'error': str(e)}))
     elif not 'ud' in form:
         start = time.time()
         renderSentences()

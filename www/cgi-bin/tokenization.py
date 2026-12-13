@@ -5,7 +5,6 @@ import cgi, cgitb
 cgitb.enable()
 import estrutura_ud
 import os
-import sys
 import json
 import re
 
@@ -17,11 +16,11 @@ def splitSentence(conllu, sent_id, sameSentenceId, newSentenceId, sameText, newT
             with open("./cgi-bin/tokenization.json", "w") as f:
                 json.dump(tokenization, f)
 
-        with open("./cgi-bin/tokenization.json") as f:
+        with open("./cgi-bin/tokenization.json", "w" if False else "r") as f:
             tokenization = json.load(f)
 
     if not isinstance(conllu, estrutura_ud.Corpus):
-        corpus = estrutura_ud.Corpus(recursivo=False, any_of_keywords=[re.escape("# sent_id = " + sent_id + "\n"), re.escape("# sent_id = " + mergeSentencesId + "\n")])
+        corpus = estrutura_ud.Corpus(recursivo=False, any_of_keywords=[re.escape("# sent_id = " + sent_id + "\n")])
         corpus.load(conllu if not conllu_completo else conllu_completo)
     else:
         corpus = conllu
@@ -35,36 +34,64 @@ def splitSentence(conllu, sent_id, sameSentenceId, newSentenceId, sameText, newT
     new_token = False
     new_sentence_tokens = []
     old_sentence_tokens = []
-    removed_tokens = 0
+    cut_token_id = token_id.split("-")[1] if "-" in token_id else token_id
+
     for token in corpus.sentences[sent_id].tokens:
         if new_token:
             new_sentence_tokens.append(token)
         else:
             old_sentence_tokens.append(token)
-        if not '-' in token.id and not new_token:
-            removed_tokens += 1
-        if token.id == token_id:
+        if token.id == cut_token_id:
             new_token = True
-        
-    new_sentence.tokens = new_sentence_tokens
-    corpus.sentences[sent_id].tokens = old_sentence_tokens
-    corpus.sentences[sent_id].metadados['text'] = sameText
-    corpus.sentences[sent_id].text = sameText
+
+    old_sentence = corpus.sentences.pop(sent_id)
+    old_sentence.tokens = old_sentence_tokens
+    old_sentence.metadados['text'] = sameText
+    old_sentence.text = sameText
+    old_sentence.metadados['sent_id'] = sameSentenceId
+    old_sentence.sent_id = sameSentenceId
+
+    corpus.sent_id = sameSentenceId
+    corpus.sentences[sameSentenceId] = old_sentence
     corpus.sentences[new_sentence.sent_id] = new_sentence
-    corpus.sentences[new_sentence.sent_id].refresh_map_token_id()
+    corpus.sentences[new_sentence.sent_id].tokens = new_sentence_tokens
     corpus.sentences[new_sentence.sent_id].metadados['text'] = newText
     corpus.sentences[new_sentence.sent_id].text = newText
-    corpus.sent_id = sameSentenceId
-    corpus.sentences[sameSentenceId] = corpus.sentences.pop(sent_id)
-    corpus.sentences[sameSentenceId].metadados['sent_id'] = sameSentenceId
-    corpus.sentences[sameSentenceId].sent_id = sameSentenceId
 
-    for t, token in enumerate(corpus.sentences[new_sentence.sent_id].tokens):
-        token.id = str(int(token.id)-removed_tokens) if not '-' in token.id else str(int(token.id.split("-")[0])-removed_tokens) + "-" + str(int(token.id.split("-")[1])-removed_tokens)
+    first_simple_id = next((int(tok.id) for tok in new_sentence_tokens if '-' not in tok.id), 1)
+    offset = first_simple_id - 1
+
+    for token in corpus.sentences[new_sentence.sent_id].tokens:
+        if '-' not in token.id:
+            token.id = str(int(token.id) - offset)
+        else:
+            start_id, end_id = token.id.split("-")
+            token.id = f"{int(start_id) - offset}-{int(end_id) - offset}"
+
         if token.dephead not in ["_", "0"]:
-            token.dephead = str(int(token.dephead)-removed_tokens)
-            if int(token.dephead) < 0:
-                token.dephead = "0"
+            new_head = int(token.dephead) - offset
+            token.dephead = str(new_head) if new_head > 0 else "0"
+
+    corpus.sentences[new_sentence.sent_id].refresh_map_token_id()
+    corpus.sentences[sameSentenceId].refresh_map_token_id()
+
+    if hasattr(corpus, 'sentences_not_built'):
+        if sent_id in corpus.sentences_not_built:
+            corpus.sentences_not_built[sameSentenceId] = corpus.sentences_not_built.pop(sent_id)
+        corpus.sentences_not_built[new_sentence.sent_id] = new_sentence
+
+    if hasattr(corpus, 'sentence_order') and corpus.sentence_order:
+        if sent_id in corpus.sentence_order:
+            idx = corpus.sentence_order.index(sent_id)
+            corpus.sentence_order[idx] = sameSentenceId
+            if new_sentence.sent_id not in corpus.sentence_order:
+                corpus.sentence_order.insert(idx + 1, new_sentence.sent_id)
+        elif sameSentenceId in corpus.sentence_order:
+            idx = corpus.sentence_order.index(sameSentenceId)
+            if new_sentence.sent_id not in corpus.sentence_order:
+                corpus.sentence_order.insert(idx + 1, new_sentence.sent_id)
+        elif new_sentence.sent_id not in corpus.sentence_order:
+            corpus.sentence_order.append(new_sentence.sent_id)
 
     if form:
         with open("./cgi-bin/tokenization.json", "w") as f:
@@ -76,7 +103,10 @@ def splitSentence(conllu, sent_id, sameSentenceId, newSentenceId, sameText, newT
     else:
         return corpus
 
-def addToken(conllu, sent_id, option, token_id, conllu_completo="", new_tokens=[], mergeSentencesId="", form=False):
+def addToken(conllu, sent_id, option, token_id, conllu_completo="", new_tokens=None, mergeSentencesId="", form=False):
+
+    if new_tokens is None:
+        new_tokens = []
 
     if form:
         if not os.path.isfile("./cgi-bin/tokenization.json"):
@@ -88,7 +118,10 @@ def addToken(conllu, sent_id, option, token_id, conllu_completo="", new_tokens=[
             tokenization = json.load(f)
 
     if not isinstance(conllu, estrutura_ud.Corpus):
-        corpus = estrutura_ud.Corpus(recursivo=False, any_of_keywords=[re.escape("# sent_id = " + sent_id + "\n"), re.escape("# sent_id = " + mergeSentencesId + "\n")])
+        keywords = [re.escape("# sent_id = " + sent_id + "\n")]
+        if mergeSentencesId:
+            keywords.append(re.escape("# sent_id = " + mergeSentencesId + "\n"))
+        corpus = estrutura_ud.Corpus(recursivo=False, any_of_keywords=keywords)
         corpus.load(conllu if not conllu_completo else conllu_completo)
     else:
         corpus = conllu
@@ -157,15 +190,19 @@ def addToken(conllu, sent_id, option, token_id, conllu_completo="", new_tokens=[
             else:
                 corpus.sentences[sent_id].metadados['text'] += ' ' + corpus.sentences[mergeSentencesId].text
             corpus.sentences.pop(mergeSentencesId)
+            if hasattr(corpus, 'sentences_not_built') and mergeSentencesId in corpus.sentences_not_built:
+                corpus.sentences_not_built.pop(mergeSentencesId)
+            if hasattr(corpus, 'sentence_order') and corpus.sentence_order and mergeSentencesId in corpus.sentence_order:
+                corpus.sentence_order.remove(mergeSentencesId)
 
     elif option in ["rm"]:
         if not '-' in token_id:
             for t, token in enumerate(corpus.sentences[sent_id].tokens):
-                    if token_id in corpus.sentences[sent_id].map_token_id and t > corpus.sentences[sent_id].map_token_id[token_id]:
-                        token.id = str(int(token.id)-1) if not '-' in token.id else str(int(token.id.split("-")[0])-1) + "-" + str(int(token.id.split("-")[1])-1)
-                    if token.dephead not in ["_", "0"]:
-                        if token.dephead in corpus.sentences[sent_id].map_token_id and token_id in corpus.sentences[sent_id].map_token_id and corpus.sentences[sent_id].map_token_id[token.dephead] > corpus.sentences[sent_id].map_token_id[token_id]:
-                            token.dephead = str(int(token.dephead)-1)
+                if token_id in corpus.sentences[sent_id].map_token_id and t > corpus.sentences[sent_id].map_token_id[token_id]:
+                    token.id = str(int(token.id)-1) if not '-' in token.id else str(int(token.id.split("-")[0])-1) + "-" + str(int(token.id.split("-")[1])-1)
+                if token.dephead not in ["_", "0"]:
+                    if token.dephead in corpus.sentences[sent_id].map_token_id and token_id in corpus.sentences[sent_id].map_token_id and corpus.sentences[sent_id].map_token_id[token.dephead] > corpus.sentences[sent_id].map_token_id[token_id]:
+                        token.dephead = str(int(token.dephead)-1)
         corpus.sentences[sent_id].tokens = [x for t, x in enumerate(corpus.sentences[sent_id].tokens) if t != corpus.sentences[sent_id].map_token_id[token_id]]
 
         if form:

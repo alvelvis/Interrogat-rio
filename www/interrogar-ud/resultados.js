@@ -1856,25 +1856,37 @@ $(document).ready(function(){
 	});
 	
 	$('#modifySentid').click(function(){
-		new_sentid = prompt("Qual deverá ser o novo sent_id?\nAtenção: esta janela será fechada.", $(this).attr('sent_id'))
-		if (new_sentid) {
-			loadingScreen()
+		var current_sentid = $(this).attr('sent_id');
+		var new_sentid = prompt("Qual deverá ser o novo sent_id?\nAtenção: esta janela será fechada.", current_sentid);
+		if (new_sentid && new_sentid.trim() !== "") {
+			new_sentid = new_sentid.trim();
+			loadingScreen();
 			$.ajax({
 				url: '/cgi-bin/api.py',
 				method: 'POST',
 				data: {
 					'corpus': $(this).attr('corpus'),
-					'sent_id': $(this).attr('sent_id'),
+					'sent_id': current_sentid,
 					'new_sentid': new_sentid,
 					'action': 'modify_sentid',
 				}
 			})
-			.done(function(){
-				alert("Operação realizada com sucesso. Feche esta janela.")
-				window.close()
+			.done(function(response){
+				endLoadingScreen();
+				var res = typeof response === 'string' ? JSON.parse(response) : response;
+				if (res && res.success) {
+					alert("Operação realizada com sucesso. Feche esta janela.");
+					window.close();
+				} else {
+					alert((res && res.error) ? res.error : "Erro ao modificar o sent_id.");
+				}
 			})
+			.fail(function(xhr){
+				endLoadingScreen();
+				alert("Erro na requisição: " + (xhr.responseText || xhr.statusText));
+			});
 		}
-	})
+	});
 	
 	$('#deleteSentence').click(function(){
 		if (confirm("Tem certeza de que deseja excluir a sentença " + $(this).attr('sent_id') + " do corpus " + $(this).attr('corpus') + "?")) {
