@@ -16,7 +16,7 @@ def splitSentence(conllu, sent_id, sameSentenceId, newSentenceId, sameText, newT
             with open("./cgi-bin/tokenization.json", "w") as f:
                 json.dump(tokenization, f)
 
-        with open("./cgi-bin/tokenization.json", "w" if False else "r") as f:
+        with open("./cgi-bin/tokenization.json", "r") as f:
             tokenization = json.load(f)
 
     if not isinstance(conllu, estrutura_ud.Corpus):
